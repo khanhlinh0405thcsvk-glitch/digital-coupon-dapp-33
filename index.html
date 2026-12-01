@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Đề 33: Digital Coupon Redemption DApp</title>
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.2/dist/ethers.umd.min.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: #f4f6fb; color: #1e293b; padding: 24px; }
+    .container { max-width: 920px; margin: 0 auto; }
+    .card { background: #fff; border-radius: 12px; padding: 20px; margin-bottom: 18px; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06); }
+    h1 { margin: 0 0 6px; font-size: 22px; }
+    .muted { color: #64748b; font-size: 14px; margin: 0; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 720px) { .row { grid-template-columns: 1fr; } }
+    label { display: block; font-size: 13px; font-weight: 600; margin: 10px 0 6px; }
+    input, textarea, select { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; }
+    textarea { min-height: 84px; font-family: monospace; font-size: 12px; }
+    button { margin-top: 12px; padding: 10px 16px; border: none; border-radius: 8px; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; font-size: 14px; }
+    button:hover { background: #1d4ed8; }
+    button.secondary { background: #0f766e; }
+    button.secondary:hover { background: #115e59; }
+    .status-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-top: 12px; font-size: 13px; line-height: 1.6; word-break: break-all; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #dbeafe; color: #1d4ed8; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>Đề 33: Digital Coupon Redemption DApp</h1>
+      <p class="muted">Phát hành tối đa 100 mã ưu đãi số; mỗi mã gắn với 1 ví và chỉ dùng được 1 lần.</p>
+      <div class="status-box" id="walletInfo">
+        Trạng thái ví: <span class="badge">Chưa kết nối</span>
+      </div>
+
+      <label for="contractAddress">Contract Address (lấy sau khi Deploy trên Remix)</label>
+      <input id="contractAddress" placeholder="0x..." />
+
+      <label for="contractAbi">ABI (JSON copy từ tab Compile trên Remix)</label>
+      <textarea id="contractAbi" placeholder='[{"inputs":[],"stateMutability":"nonpayable","type":"constructor"}...]'></textarea>
+
+      <button onclick="connectWallet()">Kết nối MetaMask & Nạp Contract</button>
+    </div>
+
+    <div class="row">
+      <div class="card">
+        <h2>1. Phát hành mã (issueCoupon)</h2>
+        <p class="muted">Chỉ ví quản lý (manager) mới có quyền phát hành.</p>
+        <label for="issueCode">Mã ưu đãi (số nguyên)</label>
+        <input id="issueCode" type="number" placeholder="Ví dụ: 101" />
+        <label for="issueCustomer">Địa chỉ ví khách hàng</label>
+        <input id="issueCustomer" placeholder="0x..." />
+        <button onclick="issueCoupon()">Phát hành mã</button>
+      </div>
+
+      <div class="card">
+        <h2>2. Đổi mã ưu đãi (redeemCoupon)</h2>
+        <p class="muted">Chỉ chủ sở hữu ví mới đổi được mã chưa dùng.</p>
+        <label for="redeemCode">Mã ưu đãi cần đổi</label>
+        <input id="redeemCode" type="number" placeholder="Ví dụ: 101" />
+        <button class="secondary" onclick="redeemCoupon()">Đổi mã</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>3. Tra cứu trạng thái & quyền sở hữu</h2>
+      <label for="queryCode">Nhập mã ưu đãi cần kiểm tra</label>
+      <input id="queryCode" type="number" placeholder="Ví dụ: 101" />
+      <button onclick="queryCoupon()">Tra cứu (isCouponUsed & getCouponOwner)</button>
+      <div class="status-box" id="queryResult">Chưa có dữ liệu tra cứu.</div>
+    </div>
+
+    <div class="card">
+      <h2>Nhật ký thao tác</h2>
+      <div class="status-box" id="logBox">Sẵn sàng...</div>
+    </div>
+  </div>
+
+  <script>
+    let provider, signer, contract;
+
+    function logMsg(msg) {
+      const box = document.getElementById("logBox");
+      const time = new Date().toLocaleTimeString();
+      box.innerHTML = `[${time}] ${msg}<br>` + box.innerHTML;
+    }
+
+    async function connectWallet() {
+      try {
+        if (!window.ethereum) {
+          alert("Vui lòng cài đặt hoặc mở tiện ích MetaMask trên trình duyệt.");
+          return;
+        }
+        const addr = document.getElementById("contractAddress").value.trim();
+        const abiText = document.getElementById("contractAbi").value.trim();
+        if (!addr || !abiText) {
+          alert("Vui lòng nhập đầy đủ Contract Address và ABI.");
+          return;
+        }
+        provider = new ethers.BrowserProvider(window.ethereum);
+        await provider.send("eth_requestAccounts", []);
+        signer = await provider.getSigner();
+        const userAddr = await signer.getAddress();
+        const network = await provider.getNetwork();
+        const abi = JSON.parse(abiText);
+        contract = new ethers.Contract(addr, abi, signer);
+
+        document.getElementById("walletInfo").innerHTML =
+          `Ví đang kết nối: <b>${userAddr}</b> | Chain ID: <b>${network.chainId}</b> | Contract: <b>${addr}</b>`;
+        logMsg(`Đã kết nối ví ${userAddr} tới contract ${addr}`);
+      } catch (err) {
+        logMsg("Lỗi kết nối: " + (err.shortMessage || err.message));
+      }
+    }
+
+    async function issueCoupon() {
+      try {
+        if (!contract) return alert("Hãy kết nối ví và nạp contract trước.");
+        const code = document.getElementById("issueCode").value;
+        const customer = document.getElementById("issueCustomer").value.trim();
+        const tx = await contract.issueCoupon(code, customer);
+        logMsg(`Đang gửi giao dịch issueCoupon(${code})... Hash: ${tx.hash}`);
+        await tx.wait();
+        logMsg(`Phát hành thành công mã ${code} cho ví ${customer}`);
+      } catch (err) {
+        logMsg("Lỗi issueCoupon: " + (err.shortMessage || err.message));
+      }
+    }
+
+    async function redeemCoupon() {
+      try {
+        if (!contract) return alert("Hãy kết nối ví và nạp contract trước.");
+        const code = document.getElementById("redeemCode").value;
+        const tx = await contract.redeemCoupon(code);
+        logMsg(`Đang gửi giao dịch redeemCoupon(${code})... Hash: ${tx.hash}`);
+        await tx.wait();
+        logMsg(`Đổi mã thành công mã ${code}. Trạng thái đã chuyển sang ĐÃ DÙNG VĨNH VIỄN.`);
+      } catch (err) {
+        logMsg("Lỗi redeemCoupon: " + (err.shortMessage || err.message));
+      }
+    }
+
+    async function queryCoupon() {
+      try {
+        if (!contract) return alert("Hãy kết nối ví và nạp contract trước.");
+        const code = document.getElementById("queryCode").value;
+        const owner = await contract.getCouponOwner(code);
+        const used = await contract.isCouponUsed(code);
+        document.getElementById("queryResult").innerHTML =
+          `Mã ưu đãi: <b>#${code}</b><br>` +
+          `Chủ sở hữu (getCouponOwner): <b>${owner}</b><br>` +
+          `Đã sử dụng (isCouponUsed): <b>${used ? "TRUE (Đã dùng)" : "FALSE (Còn hiệu lực)"}</b>`;
+        logMsg(`Tra cứu mã #${code}: owner=${owner}, used=${used}`);
+      } catch (err) {
+        logMsg("Lỗi tra cứu: " + (err.shortMessage || err.message));
+      }
+    }
+  </script>
+</body>
+</html>
